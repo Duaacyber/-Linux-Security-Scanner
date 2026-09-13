@@ -91,13 +91,6 @@ Full report saved to: report.txt
 
 ---
 
-## 🔭 Future Improvements
-
-- [ ] Add a `--report-html` option to export a formatted HTML report
-- [ ] Add severity ratings (Low/Medium/High/Critical) per finding
-- [ ] Add a config file to customize which checks run by default
-- [ ] Write unit tests for individual check functions
-
 ---
 
 ## 👩‍💻 About Me
