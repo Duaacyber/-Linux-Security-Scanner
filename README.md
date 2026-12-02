@@ -71,7 +71,7 @@ sudo ./security_scanner.sh -o my_report.txt
 ==========================================
 Full report saved to: report.txt
 ```
-*(Replace this with a real snippet from your own scan output for authenticity.)*
+
 
 ---
 
