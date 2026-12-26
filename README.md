@@ -16,19 +16,83 @@ I built this tool to practice real-world security auditing: understanding *what*
 
 The scanner checks a system across 11 key security areas:
 
-| Area | What it checks |
-|---|---|
-| 👤 User Account  SECURITY | Flags unusual or risky user accounts |
-| 🔑 Password Policy | Checks password aging, complexity, and lockout rules |
-| 🔐 SSH Configuration | Detects weak SSH settings (e.g., root login, weak ciphers) |
-| 🔥 Firewall Status | Confirms whether a firewall is active |
-| 🌐 Open Port Scanning | Lists listening ports that may be unnecessary |
-| 🚩 SUID/SGID Detection | Finds binaries that can be exploited for privilege escalation |
-| 📂 File Permission Auditing | Flags world-writable or misconfigured files |
-| 🛠️ Service Monitoring | Reviews running services for unnecessary exposure |
-| 🔄 Update Checking | Flags outdated packages that may carry known vulnerabilities |
-| 📝 Logging Verification | Confirms system logging is active and configured |
-| 🧬 Kernel Security Checks | Checks kernel-level hardening settings |
+#
+
+Security Check
+
+What It Checks
+
+1
+
+👤 User Account Security
+
+Identifies unusual or potentially risky user accounts and account configurations.
+
+2
+
+🔑 Password Policy
+
+Checks password aging, complexity, and account lockout policies.
+
+3
+
+🔐 SSH Configuration
+
+Detects insecure SSH settings, such as root login and weak configurations.
+
+4
+
+🔥 Firewall Status
+
+Checks whether the system firewall is installed, enabled, and active.
+
+5
+
+🌐 Open Port Scanning
+
+Identifies listening network ports that may expose unnecessary services.
+
+6
+
+🚩 SUID/SGID Detection
+
+Identifies SUID/SGID files that may introduce privilege escalation risks.
+
+7
+
+📂 File Permission Auditing
+
+Checks for insecure file permissions, including world-writable files.
+
+8
+
+🛠️ Service Monitoring
+
+Reviews running services and identifies potentially unnecessary services.
+
+9
+
+🔄 Update Checking
+
+Checks for outdated system packages that may contain known vulnerabilities.
+
+10
+
+📝 Logging Verification
+
+Verifies whether system logging services are active and configured.
+
+10
+
+⏰ Cron Job Auditing
+
+Reviews system and user scheduled tasks, checks cron directories, user crontabs, and cron access permissions to identify potential security risks.
+
+12
+
+🧬 Kernel Security Checks
+
+Examines kernel-level security and hardening settings.
 
 ---
 
