@@ -2,12 +2,12 @@
 
 #===============================================================================
 #  FILE: security_scanner.sh
-#  AUTHOR: YourName
+#  AUTHOR: Duaa khan
 #  VERSION: 1.0.0
 #  DATE: $(date +%Y-%m-%d)
 #  DESCRIPTION: Linux Security Scanner - Scans system for security issues
 #  LICENSE: MIT
-#  GITHUB: https://github.com/yourusername/security-scanner
+#  GITHUB: https://github.com/Duaacyber/-Linux-Security-Scanner
 #===============================================================================
 
 #=========================================
