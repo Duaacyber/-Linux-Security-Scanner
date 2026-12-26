@@ -93,7 +93,7 @@ Full report saved to: report.txt
 `Bash` `Linux` `Shell Scripting`
 
 ---
-
+This project is licensed under the MIT License. See the LICENSE file for details.
 ---
 
 ## 👩‍💻 About Me
