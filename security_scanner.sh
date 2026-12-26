@@ -1,13 +1,13 @@
+
 #!/bin/bash
 
 #===============================================================================
-#  FILE: security_scanner.sh
-#  AUTHOR: Duaa khan
-#  VERSION: 1.0.0
-#  DATE: $(date +%Y-%m-%d)
-#  DESCRIPTION: Linux Security Scanner - Scans system for security issues
-#  LICENSE: MIT
-#  GITHUB: https://github.com/Duaacyber/-Linux-Security-Scanner
+# FILE: security_scanner.sh
+# AUTHOR: Duaa Khan
+# VERSION: 1.0.0
+# DESCRIPTION: Linux Security Scanner - Scans system for security issues
+# LICENSE: MIT
+# GITHUB: https://github.com/Duaacyber/-Linux-Security-Scanner
 #===============================================================================
 
 #=========================================
@@ -20,7 +20,7 @@ BLUE='\033[0;34m'
 MAGENTA='\033[0;35m'
 CYAN='\033[0;36m'
 WHITE='\033[1;37m'
-NC='\033[0m' # No Color
+NC='\033[0m'
 BOLD='\033[1m'
 
 #=========================================
@@ -35,22 +35,26 @@ PASSED_CHECKS=0
 TOTAL_CHECKS=0
 SCAN_START_TIME=""
 SCAN_END_TIME=""
+QUIET_MODE=false
+SCAN_MODE="all"
 
 #=========================================
 # INITIALIZATION
 #=========================================
 init_scanner() {
     SCAN_START_TIME=$(date +"%Y-%m-%d %H:%M:%S")
-    REPORT_FILE="security_report_$(date +%Y%m%d_%H%M%S).txt"
-    
-    # Check if running as root
-    if [[ $EUID -ne 0 ]]; then
+
+    # Preserve custom filename or generate default filename
+    if [[ -z "$REPORT_FILE" ]]; then
+        REPORT_FILE="security_report_$(date +%Y%m%d_%H%M%S).txt"
+    fi
+
+    if [[ "$EUID" -ne 0 ]]; then
         echo -e "${YELLOW}[WARNING] Some checks require root privileges${NC}"
-        echo -e "${YELLOW}[WARNING] Run with 'sudo' for complete scan${NC}"
+        echo -e "${YELLOW}[WARNING] Run with sudo for a complete scan${NC}"
         echo ""
     fi
 
-    # Create log file
     touch "$LOG_FILE" 2>/dev/null
 
     echo -e "${CYAN}========================================${NC}"
@@ -101,35 +105,34 @@ check_user_accounts() {
     echo -e "\n${BOLD}${MAGENTA}=== CHECKING USER ACCOUNTS ===${NC}"
     echo "=== USER ACCOUNT CHECKS ===" >> "$REPORT_FILE"
 
-    # Check for accounts with empty passwords
     log_info "Checking for empty passwords..."
-    EMPTY_PASS=$(awk -F: '($2 == "" ) {print $1}' /etc/shadow 2>/dev/null)
+    EMPTY_PASS=$(awk -F: '($2 == "") {print $1}' /etc/shadow 2>/dev/null)
+
     if [[ -z "$EMPTY_PASS" ]]; then
         log_pass "No accounts with empty passwords found"
     else
         log_fail "Accounts with empty passwords: $EMPTY_PASS"
     fi
 
-    # Check for accounts with UID 0
     log_info "Checking for accounts with UID 0..."
     UID_ZERO=$(awk -F: '($3 == 0) {print $1}' /etc/passwd)
     UID_COUNT=$(echo "$UID_ZERO" | wc -l)
+
     if [[ "$UID_COUNT" -eq 1 ]]; then
         log_pass "Only root has UID 0"
     else
         log_fail "Multiple accounts with UID 0: $UID_ZERO"
     fi
 
-    # Check for unlocked accounts without password
     log_info "Checking for unlocked accounts..."
     UNLOCKED=$(awk -F: '($2 != "*" && $2 != "!" && $2 != "!!") {print $1}' /etc/shadow 2>/dev/null)
+
     if [[ -n "$UNLOCKED" ]]; then
-        log_warn "Unlocked accounts found: $UNLOCKED"
+        log_warn "Accounts with potentially usable password hashes: $UNLOCKED"
     else
-        log_pass "All non-user accounts are locked"
+        log_pass "No potentially unlocked password entries detected"
     fi
 
-    # Check for users with shell access
     log_info "Checking users with shell access..."
     SHELL_USERS=$(awk -F: '($7 != "/usr/sbin/nologin" && $7 != "/bin/false" && $7 != "/sbin/nologin") {print $1": "$7}' /etc/passwd)
     log_info "Users with shell access: $SHELL_USERS"
@@ -142,51 +145,58 @@ check_password_policy() {
     echo -e "\n${BOLD}${MAGENTA}=== CHECKING PASSWORD POLICY ===${NC}"
     echo "=== PASSWORD POLICY CHECKS ===" >> "$REPORT_FILE"
 
-    # Check minimum password length
     log_info "Checking minimum password length..."
+
     if [[ -f /etc/login.defs ]]; then
-        PASS_MIN_LEN=$(grep "^PASS_MIN_LEN" /etc/login.defs | awk '{print $2}')
+        PASS_MIN_LEN=$(awk '$1 == "PASS_MIN_LEN" {print $2; exit}' /etc/login.defs)
+
         if [[ -z "$PASS_MIN_LEN" ]]; then
-            PASS_MIN_LEN=5
-        fi
-        if [[ "$PASS_MIN_LEN" -ge 12 ]]; then
+            log_warn "PASS_MIN_LEN is not configured"
+        elif [[ "$PASS_MIN_LEN" -ge 12 ]]; then
             log_pass "Minimum password length is $PASS_MIN_LEN (>=12)"
         elif [[ "$PASS_MIN_LEN" -ge 8 ]]; then
             log_warn "Minimum password length is $PASS_MIN_LEN (recommended: 12+)"
         else
-            log_fail "Minimum password length is only $PASS_MIN_LEN (too short!)"
+            log_fail "Minimum password length is only $PASS_MIN_LEN"
         fi
     else
         log_warn "/etc/login.defs not found"
     fi
 
-    # Check password max days
     log_info "Checking password maximum age..."
-    PASS_MAX_DAYS=$(grep "^PASS_MAX_DAYS" /etc/login.defs | awk '{print $2}')
-    if [[ -n "$PASS_MAX_DAYS" ]]; then
-        if [[ "$PASS_MAX_DAYS" -le 90 ]]; then
-            log_pass "Password max age is $PASS_MAX_DAYS days"
-        elif [[ "$PASS_MAX_DAYS" -le 180 ]]; then
-            log_warn "Password max age is $PASS_MAX_DAYS days (recommended: 90)"
+
+    if [[ -f /etc/login.defs ]]; then
+        PASS_MAX_DAYS=$(awk '$1 == "PASS_MAX_DAYS" {print $2; exit}' /etc/login.defs)
+
+        if [[ -n "$PASS_MAX_DAYS" ]]; then
+            if [[ "$PASS_MAX_DAYS" -le 90 ]]; then
+                log_pass "Password max age is $PASS_MAX_DAYS days"
+            elif [[ "$PASS_MAX_DAYS" -le 180 ]]; then
+                log_warn "Password max age is $PASS_MAX_DAYS days"
+            else
+                log_fail "Password max age is $PASS_MAX_DAYS days"
+            fi
         else
-            log_fail "Password max age is $PASS_MAX_DAYS days (too long!)"
+            log_warn "Password maximum age is not configured"
         fi
     fi
 
-    # Check password complexity with pam_cracklib/pam_pwquality
     log_info "Checking password complexity module..."
+
     if [[ -f /etc/pam.d/system-auth ]]; then
-        if grep -q "pam_pwquality\|pam_cracklib" /etc/pam.d/system-auth 2>/dev/null; then
+        if grep -Eq 'pam_pwquality|pam_cracklib' /etc/pam.d/system-auth 2>/dev/null; then
             log_pass "Password complexity module is enabled"
         else
-            log_fail "Password complexity module not found"
+            log_warn "Password complexity module not found in system-auth"
         fi
     elif [[ -f /etc/pam.d/common-password ]]; then
-        if grep -q "pam_pwquality\|pam_cracklib" /etc/pam.d/common-password 2>/dev/null; then
+        if grep -Eq 'pam_pwquality|pam_cracklib' /etc/pam.d/common-password 2>/dev/null; then
             log_pass "Password complexity module is enabled"
         else
-            log_fail "Password complexity module not found"
+            log_warn "Password complexity module not found in common-password"
         fi
+    else
+        log_warn "No supported PAM password configuration file found"
     fi
 }
 
@@ -204,53 +214,53 @@ check_ssh_config() {
         return
     fi
 
-    # Check root login
     log_info "Checking SSH root login..."
-    ROOT_LOGIN=$(grep -i "^PermitRootLogin" "$SSH_CONFIG" | awk '{print $2}')
+    ROOT_LOGIN=$(awk 'tolower($1)=="permitrootlogin" && $1 !~ /^#/ {value=$2} END {print tolower(value)}' "$SSH_CONFIG")
+
     if [[ "$ROOT_LOGIN" == "no" ]]; then
         log_pass "Root login via SSH is disabled"
-    elif [[ "$ROOT_LOGIN" == "prohibit-password" ]] || [[ "$ROOT_LOGIN" == "without-password" ]]; then
-        log_warn "Root login allowed with key-based auth only"
+    elif [[ "$ROOT_LOGIN" == "prohibit-password" || "$ROOT_LOGIN" == "without-password" ]]; then
+        log_warn "Root login allowed with key-based authentication only"
     else
-        log_fail "Root login via SSH is enabled!"
+        log_warn "PermitRootLogin is not explicitly set to no; verify effective SSH configuration"
     fi
 
-    # Check password authentication
     log_info "Checking SSH password authentication..."
-    PASS_AUTH=$(grep -i "^PasswordAuthentication" "$SSH_CONFIG" | awk '{print $2}')
+    PASS_AUTH=$(awk 'tolower($1)=="passwordauthentication" && $1 !~ /^#/ {value=$2} END {print tolower(value)}' "$SSH_CONFIG")
+
     if [[ "$PASS_AUTH" == "no" ]]; then
         log_pass "Password authentication is disabled"
     else
-        log_warn "Password authentication is enabled (key-based recommended)"
+        log_warn "Password authentication is enabled or not explicitly disabled"
     fi
 
-    # Check for empty passwords in SSH
     log_info "Checking SSH empty passwords..."
-    EMPTY_PASS_SSH=$(grep -i "^PermitEmptyPasswords" "$SSH_CONFIG" | awk '{print $2}')
+    EMPTY_PASS_SSH=$(awk 'tolower($1)=="permitemptypasswords" && $1 !~ /^#/ {value=$2} END {print tolower(value)}' "$SSH_CONFIG")
+
     if [[ "$EMPTY_PASS_SSH" == "no" ]]; then
         log_pass "Empty passwords are disabled in SSH"
     else
-        log_fail "Empty passwords may be allowed in SSH!"
+        log_warn "PermitEmptyPasswords is not explicitly set to no"
     fi
 
-    # Check SSH protocol version
     log_info "Checking SSH protocol..."
-    PROTOCOL=$(grep -i "^Protocol" "$SSH_CONFIG" | awk '{print $2}')
-    if [[ -z "$PROTOCOL" ]] || [[ "$PROTOCOL" == "2" ]]; then
-        log_pass "Using SSH Protocol 2 (secure)"
+    PROTOCOL=$(awk 'tolower($1)=="protocol" && $1 !~ /^#/ {value=$2} END {print value}' "$SSH_CONFIG")
+
+    if [[ -z "$PROTOCOL" || "$PROTOCOL" == "2" ]]; then
+        log_pass "SSH Protocol 2 is used or the modern default applies"
     else
-        log_fail "Using old SSH Protocol 1 (insecure!)"
+        log_warn "Unexpected SSH protocol configuration: $PROTOCOL"
     fi
 
-    # Check MaxAuthTries
-    log_info "Checking SSH max auth tries..."
-    MAX_AUTH=$(grep -i "^MaxAuthTries" "$SSH_CONFIG" | awk '{print $2}')
-    if [[ -n "$MAX_AUTH" ]] && [[ "$MAX_AUTH" -le 4 ]]; then
+    log_info "Checking SSH max authentication tries..."
+    MAX_AUTH=$(awk 'tolower($1)=="maxauthtries" && $1 !~ /^#/ {value=$2} END {print value}' "$SSH_CONFIG")
+
+    if [[ "$MAX_AUTH" =~ ^[0-9]+$ ]] && [[ "$MAX_AUTH" -le 4 ]]; then
         log_pass "MaxAuthTries is set to $MAX_AUTH"
-    elif [[ -n "$MAX_AUTH" ]]; then
+    elif [[ "$MAX_AUTH" =~ ^[0-9]+$ ]]; then
         log_warn "MaxAuthTries is $MAX_AUTH (recommended: 4 or less)"
     else
-        log_warn "MaxAuthTries not configured (default: 6)"
+        log_warn "MaxAuthTries is not explicitly configured"
     fi
 }
 
@@ -263,10 +273,11 @@ check_firewall() {
 
     FIREWALL_ACTIVE=false
 
-    # Check UFW
     log_info "Checking UFW status..."
-    if command -v ufw &> /dev/null; then
-        UFW_STATUS=$(ufw status | grep "Status:" | awk '{print $2}')
+
+    if command -v ufw &>/dev/null; then
+        UFW_STATUS=$(ufw status 2>/dev/null | awk '/^Status:/ {print $2}')
+
         if [[ "$UFW_STATUS" == "active" ]]; then
             log_pass "UFW firewall is active"
             FIREWALL_ACTIVE=true
@@ -275,10 +286,11 @@ check_firewall() {
         fi
     fi
 
-    # Check firewalld
     log_info "Checking firewalld status..."
-    if command -v firewall-cmd &> /dev/null; then
+
+    if command -v firewall-cmd &>/dev/null; then
         FW_STATUS=$(firewall-cmd --state 2>/dev/null)
+
         if [[ "$FW_STATUS" == "running" ]]; then
             log_pass "firewalld is running"
             FIREWALL_ACTIVE=true
@@ -287,20 +299,21 @@ check_firewall() {
         fi
     fi
 
-    # Check iptables
     log_info "Checking iptables rules..."
-    if command -v iptables &> /dev/null; then
-        IPT_RULES=$(iptables -L -n 2>/dev/null | wc -l)
-        if [[ "$IPT_RULES" -gt 5 ]]; then
-            log_pass "iptables has $IPT_RULES rules configured"
+
+    if command -v iptables &>/dev/null; then
+        IPT_POLICY=$(iptables -S INPUT 2>/dev/null | head -1)
+
+        if [[ "$IPT_POLICY" == *"-P INPUT DROP"* || "$IPT_POLICY" == *"-P INPUT REJECT"* ]]; then
+            log_pass "iptables has a restrictive default INPUT policy"
             FIREWALL_ACTIVE=true
         else
-            log_warn "iptables has minimal rules"
+            log_warn "iptables is available; default INPUT policy requires review"
         fi
     fi
 
     if [[ "$FIREWALL_ACTIVE" == false ]]; then
-        log_fail "No active firewall detected!"
+        log_warn "No active firewall could be confirmed"
     fi
 }
 
@@ -311,25 +324,29 @@ check_open_ports() {
     echo -e "\n${BOLD}${MAGENTA}=== CHECKING OPEN PORTS ===${NC}"
     echo "=== OPEN PORT CHECKS ===" >> "$REPORT_FILE"
 
-    log_info "Scanning open ports..."
+    log_info "Scanning listening TCP ports..."
 
-    if command -v ss &> /dev/null; then
+    if command -v ss &>/dev/null; then
         OPEN_PORTS=$(ss -tlnp 2>/dev/null | grep LISTEN)
-        echo -e "${CYAN}Open TCP Ports:${NC}"
+
+        echo -e "${CYAN}Listening TCP Ports:${NC}"
         echo "$OPEN_PORTS" | tee -a "$LOG_FILE"
         echo "$OPEN_PORTS" >> "$REPORT_FILE"
 
-        # Check for dangerous ports
-        DANGEROUS_PORTS=$(echo "$OPEN_PORTS" | grep -E ":23 |:21 |:445 |:3389 " | head -5)
+        DANGEROUS_PORTS=$(echo "$OPEN_PORTS" | grep -E ':(23|21|445|3389)([[:space:]]|$)' | head -5)
+
         if [[ -n "$DANGEROUS_PORTS" ]]; then
-            log_warn "Potentially dangerous ports open (Telnet/FTP/SMB/RDP)"
+            log_warn "Potentially risky listening ports detected; review their services"
+            echo "$DANGEROUS_PORTS" >> "$REPORT_FILE"
         else
-            log_pass "No common dangerous ports detected"
+            log_pass "No common risky TCP ports detected"
         fi
-    elif command -v netstat &> /dev/null; then
-        netstat -tlnp 2>/dev/null | tee -a "$LOG_FILE"
+
+    elif command -v netstat &>/dev/null; then
+        netstat -tlnp 2>/dev/null | tee -a "$LOG_FILE" >> "$REPORT_FILE"
+        log_info "Listening ports listed using netstat"
     else
-        log_warn "Neither ss nor netstat available"
+        log_warn "Neither ss nor netstat is available"
     fi
 }
 
@@ -341,25 +358,27 @@ check_suid_sgid() {
     echo "=== SUID/SGID CHECKS ===" >> "$REPORT_FILE"
 
     log_info "Searching for SUID files..."
-    SUID_FILES=$(find / -perm -4000 -type f 2>/dev/null | head -20)
+
     SUID_COUNT=$(find / -perm -4000 -type f 2>/dev/null | wc -l)
+    SUID_FILES=$(find / -perm -4000 -type f 2>/dev/null | head -20)
 
     if [[ "$SUID_COUNT" -eq 0 ]]; then
         log_pass "No SUID files found"
     else
         log_warn "Found $SUID_COUNT SUID files (review recommended)"
-        echo "$SUID_FILES" | head -10 | tee -a "$LOG_FILE"
+        echo "$SUID_FILES" | tee -a "$LOG_FILE" >> "$REPORT_FILE"
     fi
 
     log_info "Searching for SGID files..."
-    SGID_FILES=$(find / -perm -2000 -type f 2>/dev/null | head -20)
+
     SGID_COUNT=$(find / -perm -2000 -type f 2>/dev/null | wc -l)
+    SGID_FILES=$(find / -perm -2000 -type f 2>/dev/null | head -20)
 
     if [[ "$SGID_COUNT" -eq 0 ]]; then
         log_pass "No SGID files found"
     else
         log_warn "Found $SGID_COUNT SGID files (review recommended)"
-        echo "$SGID_FILES" | head -10 | tee -a "$LOG_FILE"
+        echo "$SGID_FILES" | tee -a "$LOG_FILE" >> "$REPORT_FILE"
     fi
 }
 
@@ -370,51 +389,59 @@ check_file_permissions() {
     echo -e "\n${BOLD}${MAGENTA}=== CHECKING FILE PERMISSIONS ===${NC}"
     echo "=== FILE PERMISSION CHECKS ===" >> "$REPORT_FILE"
 
-    # Check /etc/passwd permissions
     log_info "Checking /etc/passwd permissions..."
     PASSWD_PERM=$(stat -c "%a" /etc/passwd 2>/dev/null)
-    if [[ "$PASSWD_PERM" -le 644 ]]; then
-        log_pass "/etc/passwd has correct permissions ($PASSWD_PERM)"
+
+    if [[ "$PASSWD_PERM" == "644" ]]; then
+        log_pass "/etc/passwd has standard permissions (644)"
+    elif [[ -n "$PASSWD_PERM" ]]; then
+        log_warn "/etc/passwd permissions require review ($PASSWD_PERM)"
     else
-        log_fail "/etc/passwd has insecure permissions ($PASSWD_PERM)"
+        log_warn "Unable to read /etc/passwd permissions"
     fi
 
-    # Check /etc/shadow permissions
     log_info "Checking /etc/shadow permissions..."
     SHADOW_PERM=$(stat -c "%a" /etc/shadow 2>/dev/null)
-    if [[ -n "$SHADOW_PERM" ]] && [[ "$SHADOW_PERM" -le 640 ]]; then
-        log_pass "/etc/shadow has correct permissions ($SHADOW_PERM)"
-    elif [[ -n "$SHADOW_PERM" ]]; then
-        log_fail "/etc/shadow has insecure permissions ($SHADOW_PERM)"
+
+    if [[ -n "$SHADOW_PERM" ]]; then
+        log_info "/etc/shadow permissions: $SHADOW_PERM (review against distribution policy)"
+    else
+        log_warn "Unable to read /etc/shadow permissions"
     fi
 
-    # Check /etc/group permissions
     log_info "Checking /etc/group permissions..."
     GROUP_PERM=$(stat -c "%a" /etc/group 2>/dev/null)
-    if [[ "$GROUP_PERM" -le 644 ]]; then
-        log_pass "/etc/group has correct permissions ($GROUP_PERM)"
+
+    if [[ "$GROUP_PERM" == "644" ]]; then
+        log_pass "/etc/group has standard permissions (644)"
+    elif [[ -n "$GROUP_PERM" ]]; then
+        log_warn "/etc/group permissions require review ($GROUP_PERM)"
     else
-        log_fail "/etc/group has insecure permissions ($GROUP_PERM)"
+        log_warn "Unable to read /etc/group permissions"
     fi
 
-    # Check world-writable files
     log_info "Checking for world-writable files..."
-    WORLD_WRITABLE=$(find / -xdev -type f -perm -0002 ! -path "/proc/*" ! -path "/sys/*" 2>/dev/null | head -10)
+
     WW_COUNT=$(find / -xdev -type f -perm -0002 ! -path "/proc/*" ! -path "/sys/*" 2>/dev/null | wc -l)
+    WORLD_WRITABLE=$(find / -xdev -type f -perm -0002 ! -path "/proc/*" ! -path "/sys/*" 2>/dev/null | head -10)
+
     if [[ "$WW_COUNT" -eq 0 ]]; then
         log_pass "No world-writable files found"
     else
         log_warn "Found $WW_COUNT world-writable files"
+        echo "$WORLD_WRITABLE" >> "$REPORT_FILE"
     fi
 
-    # Check for unowned files
     log_info "Checking for unowned files..."
-    UNOWNED=$(find / -xdev \( -nouser -o -nogroup \) ! -path "/proc/*" ! -path "/sys/*" 2>/dev/null | head -10)
+
     UNOWNED_COUNT=$(find / -xdev \( -nouser -o -nogroup \) ! -path "/proc/*" ! -path "/sys/*" 2>/dev/null | wc -l)
+    UNOWNED=$(find / -xdev \( -nouser -o -nogroup \) ! -path "/proc/*" ! -path "/sys/*" 2>/dev/null | head -10)
+
     if [[ "$UNOWNED_COUNT" -eq 0 ]]; then
         log_pass "No unowned files found"
     else
         log_warn "Found $UNOWNED_COUNT unowned files"
+        echo "$UNOWNED" >> "$REPORT_FILE"
     fi
 }
 
@@ -425,37 +452,32 @@ check_services() {
     echo -e "\n${BOLD}${MAGENTA}=== CHECKING RUNNING SERVICES ===${NC}"
     echo "=== SERVICE CHECKS ===" >> "$REPORT_FILE"
 
-    log_info "Checking for potentially dangerous services..."
+    log_info "Checking for potentially risky services..."
 
-    # Check for Telnet
-    if pgrep -x "telnetd" &> /dev/null || systemctl is-active telnetd &> /dev/null; then
-        log_fail "Telnet server is running (insecure!)"
+    if pgrep -x "telnetd" &>/dev/null || systemctl is-active --quiet telnet.socket 2>/dev/null; then
+        log_warn "Telnet service may be running"
     else
-        log_pass "Telnet server is not running"
+        log_pass "Telnet service was not detected"
     fi
 
-    # Check for FTP
-    if pgrep -x "vsftpd\|proftpd\|pure-ftpd" &> /dev/null; then
-        log_warn "FTP server is running (use SFTP instead)"
+    if pgrep -x "vsftpd" &>/dev/null || pgrep -x "proftpd" &>/dev/null || pgrep -x "pure-ftpd" &>/dev/null; then
+        log_warn "FTP server detected; review whether it is required"
     else
-        log_pass "FTP server is not running"
+        log_pass "Common FTP server processes were not detected"
     fi
 
-    # Check for RSH/Rlogin
-    if pgrep -x "rshd\|rlogind" &> /dev/null; then
-        log_fail "RSH/Rlogin server is running (very insecure!)"
+    if pgrep -x "rshd" &>/dev/null || pgrep -x "rlogind" &>/dev/null; then
+        log_warn "RSH/Rlogin service detected"
     else
-        log_pass "RSH/Rlogin servers are not running"
+        log_pass "RSH/Rlogin services were not detected"
     fi
 
-    # Check for HTTP server
-    if pgrep -x "apache2\|httpd\|nginx" &> /dev/null; then
-        log_info "Web server is running"
+    if pgrep -x "apache2" &>/dev/null || pgrep -x "httpd" &>/dev/null || pgrep -x "nginx" &>/dev/null; then
+        log_info "Web server process detected"
     fi
 
-    # Check for MySQL/MariaDB
-    if pgrep -x "mysql\|mariadbd\|mysqld" &> /dev/null; then
-        log_info "Database server is running"
+    if pgrep -x "mysql" &>/dev/null || pgrep -x "mariadbd" &>/dev/null || pgrep -x "mysqld" &>/dev/null; then
+        log_info "Database server process detected"
     fi
 }
 
@@ -468,34 +490,44 @@ check_updates() {
 
     log_info "Checking for available updates..."
 
-    if command -v apt &> /dev/null; then
-        apt update -qq 2>/dev/null
-        UPDATES=$(apt list --upgradable 2>/dev/null | grep -c "upgradable")
+    if command -v apt-get &>/dev/null; then
+        if ! apt-get update -qq >/dev/null 2>&1; then
+            log_warn "Unable to refresh package lists; update information may be outdated"
+        fi
+
+        UPDATES=$(apt list --upgradable 2>/dev/null | grep -c "upgradable" || true)
+
         if [[ "$UPDATES" -eq 0 ]]; then
-            log_pass "System is up to date"
+            log_pass "No available package updates detected"
         elif [[ "$UPDATES" -le 5 ]]; then
-            log_warn "$UPDATES updates available"
+            log_warn "$UPDATES package updates available"
         else
-            log_fail "$UPDATES updates available (system needs patching!)"
+            log_warn "$UPDATES package updates available; review patching status"
         fi
-    elif command -v dnf &> /dev/null; then
-        UPDATES=$(dnf check-update --quiet 2>/dev/null | grep -c "^")
-        if [[ "$UPDATES" -eq 0 ]]; then
-            log_pass "System is up to date"
+
+    elif command -v dnf &>/dev/null; then
+        dnf check-update --quiet >/dev/null 2>&1
+        DNF_STATUS=$?
+
+        if [[ "$DNF_STATUS" -eq 0 ]]; then
+            log_pass "No available package updates detected"
+        elif [[ "$DNF_STATUS" -eq 100 ]]; then
+            log_warn "Package updates are available"
         else
-            log_warn "$UPDATES updates available"
+            log_warn "Unable to determine DNF update status"
         fi
-    elif command -v yum &> /dev/null; then
-        log_info "Yum package manager detected (check updates manually)"
+
+    elif command -v yum &>/dev/null; then
+        log_info "Yum package manager detected; update status requires review"
     else
-        log_warn "Unable to check for updates"
+        log_warn "Unable to identify a supported package manager"
     fi
 
-    # Check last update time
     log_info "Checking last system update..."
+
     if [[ -f /var/log/apt/history.log ]]; then
-        LAST_UPDATE=$(grep -m1 "Start-Date:" /var/log/apt/history.log | cut -d: -f2-)
-        log_info "Last update: $LAST_UPDATE"
+        LAST_UPDATE=$(grep "Start-Date:" /var/log/apt/history.log | tail -1 | cut -d: -f2-)
+        log_info "Last recorded APT update: $LAST_UPDATE"
     fi
 }
 
@@ -506,22 +538,22 @@ check_logging() {
     echo -e "\n${BOLD}${MAGENTA}=== CHECKING LOGGING & AUDITING ===${NC}"
     echo "=== LOGGING CHECKS ===" >> "$REPORT_FILE"
 
-    # Check syslog/rsyslog
-    log_info "Checking syslog service..."
-    if systemctl is-active rsyslog &> /dev/null; then
+    log_info "Checking system logging service..."
+
+    if systemctl is-active --quiet rsyslog 2>/dev/null; then
         log_pass "rsyslog service is running"
-    elif systemctl is-active syslog-ng &> /dev/null; then
+    elif systemctl is-active --quiet syslog-ng 2>/dev/null; then
         log_pass "syslog-ng service is running"
-    elif systemctl is-active systemd-journald &> /dev/null; then
+    elif systemctl is-active --quiet systemd-journald 2>/dev/null; then
         log_pass "systemd-journald is running"
     else
-        log_warn "No logging service detected"
+        log_warn "No active system logging service detected"
     fi
 
-    # Check auditd
     log_info "Checking audit daemon..."
-    if command -v auditd &> /dev/null; then
-        if systemctl is-active auditd &> /dev/null; then
+
+    if command -v auditd &>/dev/null; then
+        if systemctl is-active --quiet auditd 2>/dev/null; then
             log_pass "auditd is running"
         else
             log_warn "auditd is installed but not running"
@@ -530,8 +562,8 @@ check_logging() {
         log_warn "auditd is not installed"
     fi
 
-    # Check log file sizes
     log_info "Checking log directory..."
+
     if [[ -d /var/log ]]; then
         LOG_SIZE=$(du -sh /var/log 2>/dev/null | awk '{print $1}')
         log_info "Log directory size: $LOG_SIZE"
@@ -546,34 +578,50 @@ check_cron_jobs() {
     echo "=== CRON JOB CHECKS ===" >> "$REPORT_FILE"
 
     log_info "Checking system cron jobs..."
-    CRON_DIRS=("/etc/cron.daily" "/etc/cron.hourly" "/etc/cron.weekly" "/etc/cron.monthly")
-    
+
+    CRON_DIRS=(
+        "/etc/cron.daily"
+        "/etc/cron.hourly"
+        "/etc/cron.weekly"
+        "/etc/cron.monthly"
+        "/etc/cron.d"
+    )
+
     for dir in "${CRON_DIRS[@]}"; do
         if [[ -d "$dir" ]]; then
-            CRON_COUNT=$(ls -1 "$dir" 2>/dev/null | wc -l)
-            if [[ "$CRON_COUNT" -gt 0 ]]; then
-                log_info "$dir: $CRON_COUNT jobs"
+            CRON_COUNT=$(find "$dir" -maxdepth 1 -type f 2>/dev/null | wc -l)
+            log_info "$dir: $CRON_COUNT scheduled task files"
+        fi
+    done
+
+    log_info "Checking user crontabs..."
+
+    USER_CRON_FOUND=false
+
+    for CRON_DIR in /var/spool/cron/crontabs /var/spool/cron; do
+        if [[ -d "$CRON_DIR" ]]; then
+            USER_CRONS=$(find "$CRON_DIR" -maxdepth 1 -type f 2>/dev/null)
+
+            if [[ -n "$USER_CRONS" ]]; then
+                log_info "User crontabs found in $CRON_DIR"
+                echo "$USER_CRONS" >> "$REPORT_FILE"
+                USER_CRON_FOUND=true
             fi
         fi
     done
 
-    # Check user crontabs
-    log_info "Checking user crontabs..."
-    USER_CRONS=$(ls /var/spool/cron/crontabs/ 2>/dev/null)
-    if [[ -n "$USER_CRONS" ]]; then
-        log_info "Users with crontabs: $USER_CRONS"
-    else
-        log_pass "No user crontabs found"
+    if [[ "$USER_CRON_FOUND" == false ]]; then
+        log_pass "No user crontab files detected in standard locations"
     fi
 
-    # Check cron permissions
     log_info "Checking cron access permissions..."
+
     if [[ -f /etc/cron.allow ]]; then
-        log_pass "cron.allow exists (restricted access)"
+        log_pass "cron.allow exists (access is restricted to listed users)"
     elif [[ -f /etc/cron.deny ]]; then
-        log_warn "Using cron.deny (less secure than cron.allow)"
+        log_warn "cron.deny exists; review permitted cron access"
     else
-        log_warn "Neither cron.allow nor cron.deny exists"
+        log_warn "Neither cron.allow nor cron.deny exists; review system defaults"
     fi
 }
 
@@ -584,37 +632,47 @@ check_kernel_security() {
     echo -e "\n${BOLD}${MAGENTA}=== CHECKING KERNEL SECURITY ===${NC}"
     echo "=== KERNEL SECURITY CHECKS ===" >> "$REPORT_FILE"
 
-    # Check ASLR
-    log_info "Checking ASLR (Address Space Layout Randomization)..."
+    log_info "Checking ASLR..."
+
     ASLR=$(cat /proc/sys/kernel/randomize_va_space 2>/dev/null)
+
     if [[ "$ASLR" == "2" ]]; then
         log_pass "ASLR is fully enabled"
     elif [[ "$ASLR" == "1" ]]; then
         log_warn "ASLR is partially enabled"
+    elif [[ -n "$ASLR" ]]; then
+        log_fail "ASLR is disabled"
     else
-        log_fail "ASLR is disabled!"
+        log_warn "Unable to read ASLR setting"
     fi
 
-    # Check kernel exec shield
     log_info "Checking kernel exec-shield..."
+
     if [[ -f /proc/sys/kernel/exec-shield ]]; then
-        EXEC_SHIELD=$(cat /proc/sys/kernel/exec-shield)
+        EXEC_SHIELD=$(cat /proc/sys/kernel/exec-shield 2>/dev/null)
+
         if [[ "$EXEC_SHIELD" == "1" ]]; then
             log_pass "Exec-shield is enabled"
         else
-            log_fail "Exec-shield is disabled"
+            log_warn "Exec-shield is disabled"
         fi
+    else
+        log_info "Exec-shield setting is not available on this kernel"
     fi
 
-    # Check kernel version
     log_info "Checking kernel version..."
+
     KERNEL_VER=$(uname -r)
     log_info "Running kernel: $KERNEL_VER"
 
-    # Check for loaded kernel modules
     log_info "Checking loaded kernel modules..."
-    MODULE_COUNT=$(lsmod 2>/dev/null | wc -l)
-    log_info "Loaded kernel modules: $MODULE_COUNT"
+
+    if command -v lsmod &>/dev/null; then
+        MODULE_COUNT=$(lsmod 2>/dev/null | awk 'NR>1 {count++} END {print count+0}')
+        log_info "Loaded kernel modules: $MODULE_COUNT"
+    else
+        log_warn "lsmod command is unavailable"
+    fi
 }
 
 #=========================================
@@ -622,24 +680,25 @@ check_kernel_security() {
 #=========================================
 generate_report() {
     SCAN_END_TIME=$(date +"%Y-%m-%d %H:%M:%S")
-    
-    echo "" >> "$REPORT_FILE"
-    echo "========================================" >> "$REPORT_FILE"
-    echo "         SCAN SUMMARY" >> "$REPORT_FILE"
-    echo "========================================" >> "$REPORT_FILE"
-    echo "Scan Started:  $SCAN_START_TIME" >> "$REPORT_FILE"
-    echo "Scan Finished: $SCAN_END_TIME" >> "$REPORT_FILE"
-    echo "Total Checks:  $TOTAL_CHECKS" >> "$REPORT_FILE"
-    echo "Passed:        $PASSED_CHECKS" >> "$REPORT_FILE"
-    echo "Warnings:      $WARNINGS_FOUND" >> "$REPORT_FILE"
-    echo "Failed:        $ISSUES_FOUND" >> "$REPORT_FILE"
-    echo "========================================" >> "$REPORT_FILE"
-    echo "Report saved to: $REPORT_FILE" >> "$REPORT_FILE"
 
-    # Print summary to terminal
+    {
+        echo ""
+        echo "========================================"
+        echo "             SCAN SUMMARY"
+        echo "========================================"
+        echo "Scan Started:  $SCAN_START_TIME"
+        echo "Scan Finished: $SCAN_END_TIME"
+        echo "Total Checks:  $TOTAL_CHECKS"
+        echo "Passed:        $PASSED_CHECKS"
+        echo "Warnings:      $WARNINGS_FOUND"
+        echo "Failed:        $ISSUES_FOUND"
+        echo "========================================"
+        echo "Report saved to: $REPORT_FILE"
+    } >> "$REPORT_FILE"
+
     echo ""
     echo -e "${CYAN}========================================${NC}"
-    echo -e "${CYAN}           SCAN SUMMARY${NC}"
+    echo -e "${CYAN}             SCAN SUMMARY${NC}"
     echo -e "${CYAN}========================================${NC}"
     echo -e "${WHITE}Scan Started:  $SCAN_START_TIME${NC}"
     echo -e "${WHITE}Scan Finished: $SCAN_END_TIME${NC}"
@@ -658,33 +717,34 @@ generate_report() {
 display_help() {
     echo -e "${BOLD}${CYAN}Linux Security Scanner v$VERSION${NC}"
     echo ""
-    echo -e "${WHITE}Usage: $0 [OPTIONS]${NC}"
+    echo "Usage: $0 [OPTIONS]"
     echo ""
-    echo -e "${YELLOW}Options:${NC}"
-    echo "  -h, --help      Display this help message"
-    echo "  -v, --version   Display version information"
-    echo "  -q, --quiet     Quiet mode (no colored output)"
-    echo "  -o, --output    Specify output file"
-    echo "  --users         Only check user accounts"
-    echo "  --ssh           Only check SSH configuration"
-    echo "  --network       Only check network/firewall"
-    echo "  --files         Only check file permissions"
-    echo "  --all           Run all checks (default)"
+    echo "Options:"
+    echo "  -h, --help       Display this help message"
+    echo "  -v, --version    Display version information"
+    echo "  -q, --quiet      Quiet mode (disable colored output)"
+    echo "  -o, --output     Specify output file"
+    echo "  --users          Only check user accounts and password policy"
+    echo "  --ssh            Only check SSH configuration"
+    echo "  --network        Only check network and firewall"
+    echo "  --files          Only check file permissions and SUID/SGID"
+    echo "  --all            Run all checks (default)"
     echo ""
-    echo -e "${YELLOW}Examples:${NC}"
-    echo "  sudo $0                  # Run all checks"
-    echo "  sudo $0 --ssh            # Check SSH only"
-    echo "  sudo $0 -o report.txt    # Custom output file"
+    echo "Examples:"
+    echo "  sudo $0"
+    echo "  sudo $0 --ssh"
+    echo "  sudo $0 --network"
+    echo "  sudo $0 -o report.txt"
     echo ""
-    echo -e "${YELLOW}Note: Run with sudo for complete scan${NC}"
+    echo "Note: Run with sudo for a more complete scan."
 }
 
 #=========================================
 # DISPLAY VERSION
 #=========================================
 display_version() {
-    echo "security_scanner.sh version $VERSION"
-    echo "Copyright (C) $(date +%Y) YourName"
+    echo "Linux Security Scanner version $VERSION"
+    echo "Copyright (C) $(date +%Y) Duaa Khan"
     echo "License: MIT"
 }
 
@@ -692,70 +752,111 @@ display_version() {
 # MAIN FUNCTION
 #=========================================
 main() {
-    # Parse command line arguments
-    case "${1:-}" in
-        -h|--help)
-            display_help
-            exit 0
-            ;;
-        -v|--version)
-            display_version
-            exit 0
-            ;;
-        --users)
-            init_scanner
+
+    # Process command-line arguments
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -h|--help)
+                display_help
+                exit 0
+                ;;
+            -v|--version)
+                display_version
+                exit 0
+                ;;
+            -o|--output)
+                if [[ -z "${2:-}" ]]; then
+                    echo "[ERROR] Please provide a filename after $1"
+                    exit 1
+                fi
+                REPORT_FILE="$2"
+                shift 2
+                ;;
+            -q|--quiet)
+                QUIET_MODE=true
+                shift
+                ;;
+            --users)
+                SCAN_MODE="users"
+                shift
+                ;;
+            --ssh)
+                SCAN_MODE="ssh"
+                shift
+                ;;
+            --network)
+                SCAN_MODE="network"
+                shift
+                ;;
+            --files)
+                SCAN_MODE="files"
+                shift
+                ;;
+            --all)
+                SCAN_MODE="all"
+                shift
+                ;;
+            *)
+                echo "[ERROR] Unknown option: $1"
+                echo "Use --help to see available options."
+                exit 1
+                ;;
+        esac
+    done
+
+    # Apply quiet mode
+    if [[ "$QUIET_MODE" == true ]]; then
+        RED=''
+        GREEN=''
+        YELLOW=''
+        BLUE=''
+        MAGENTA=''
+        CYAN=''
+        WHITE=''
+        NC=''
+        BOLD=''
+    fi
+
+    # Initialize scanner
+    init_scanner
+
+    # Run selected checks
+    case "$SCAN_MODE" in
+        users)
             check_user_accounts
             check_password_policy
-            generate_report
-            exit 0
             ;;
-        --ssh)
-            init_scanner
+        ssh)
             check_ssh_config
-            generate_report
-            exit 0
             ;;
-        --network)
-            init_scanner
+        network)
             check_firewall
             check_open_ports
-            generate_report
-            exit 0
             ;;
-        --files)
-            init_scanner
+        files)
             check_file_permissions
             check_suid_sgid
-            generate_report
-            exit 0
             ;;
-        -o|--output)
-            REPORT_FILE="${2:-security_report.txt}"
-            shift 2
-            ;;
-        -q|--quiet)
-            RED=''; GREEN=''; YELLOW=''; BLUE=''; MAGENTA=''; CYAN=''; WHITE=''; NC=''; BOLD=''
-            shift
+        all)
+            check_user_accounts
+            check_password_policy
+            check_ssh_config
+            check_firewall
+            check_open_ports
+            check_suid_sgid
+            check_file_permissions
+            check_services
+            check_updates
+            check_logging
+            check_cron_jobs
+            check_kernel_security
             ;;
     esac
 
-    # Initialize and run all checks
-    init_scanner
-    check_user_accounts
-    check_password_policy
-    check_ssh_config
-    check_firewall
-    check_open_ports
-    check_suid_sgid
-    check_file_permissions
-    check_services
-    check_updates
-    check_logging
-    check_cron_jobs
-    check_kernel_security
+    # Generate final report
     generate_report
 
-    # Exit with appropriate code
+    # Exit with appropriate status
     if [[ "$ISSUES_FOUND" -gt 0 ]]; then
         exit 1
     elif [[ "$WARNINGS_FOUND" -gt 0 ]]; then
