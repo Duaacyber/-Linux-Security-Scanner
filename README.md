@@ -14,11 +14,11 @@ I built this tool to practice real-world security auditing: understanding *what*
 
 ## ⚙️ Features
 
-The scanner checks a system across 11 key security areas:
+The scanner checks a system across 12 key security areas:
 
 #
 
-Security Check
+Security Check|What It Checks
 
 What It Checks
 
