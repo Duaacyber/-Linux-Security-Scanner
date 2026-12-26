@@ -18,7 +18,7 @@ The scanner checks a system across 11 key security areas:
 
 | Area | What it checks |
 |---|---|
-| 👤 User Account Auditing | Flags unusual or risky user accounts |
+| 👤 User Account  SECURITY | Flags unusual or risky user accounts |
 | 🔑 Password Policy | Checks password aging, complexity, and lockout rules |
 | 🔐 SSH Configuration | Detects weak SSH settings (e.g., root login, weak ciphers) |
 | 🔥 Firewall Status | Confirms whether a firewall is active |
